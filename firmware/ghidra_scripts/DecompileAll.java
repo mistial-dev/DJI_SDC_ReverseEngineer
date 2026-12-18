@@ -46,6 +46,36 @@ public class DecompileAll extends GhidraScript {
 				made++;
 			}
 		}
+		// DUML v1 dispatch tables: runs of {u8 set, u8 id, u16 0, handler, handler}. Their targets become
+		// functions whatever the first instruction is.
+		for (Address a = lo; a.compareTo(hi.subtract(40)) < 0; a = a.add(4)) {
+			int n = 0;
+			while (a.add(n * 12L + 12).compareTo(hi) < 0 && isEntry(mem, a.add(n * 12L), lo, hi)) {
+				n++;
+			}
+			if (n < 3) {
+				continue;
+			}
+			for (int i = 0; i < n; i++) {
+				for (int k = 4; k <= 8; k += 4) {
+					long v = mem.getInt(a.add(i * 12L + k)) & 0xffffffffL;
+					if (v == 0) {
+						continue;
+					}
+					Address t = lo.getNewAddress(v - 1);
+					if (getFunctionAt(t) != null || getDataContaining(t) != null) {
+						continue;
+					}
+					if (getInstructionAt(t) == null) {
+						new ghidra.app.cmd.disassemble.ArmDisassembleCommand(t, null, true).applyTo(currentProgram, monitor);
+					}
+					if (getInstructionAt(t) != null && createFunction(t, null) != null) {
+						made++;
+					}
+				}
+			}
+			a = a.add(n * 12L - 4);
+		}
 		println("DecompileAll: created " + made + " table-referenced functions");
 		analyzeChanges(currentProgram);
 		DecompInterface dec = new DecompInterface();
@@ -83,6 +113,22 @@ public class DecompileAll extends GhidraScript {
 			}
 		}
 		println("DecompileAll: " + n + " functions -> " + dir);
+	}
+
+	private boolean isEntry(ghidra.program.model.mem.Memory mem, Address a, Address lo, Address hi) throws Exception {
+		if ((mem.getShort(a.add(2)) & 0xffff) != 0) {
+			return false;
+		}
+		long f1 = mem.getInt(a.add(4)) & 0xffffffffL, f2 = mem.getInt(a.add(8)) & 0xffffffffL;
+		if (f1 == 0 && f2 == 0) {
+			return false;
+		}
+		for (long f : new long[] { f1, f2 }) {
+			if (f != 0 && ((f & 1) == 0 || f < lo.getOffset() || f > hi.getOffset())) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private void collect(Address a, TreeSet<String> strs, int depth) throws Exception {
