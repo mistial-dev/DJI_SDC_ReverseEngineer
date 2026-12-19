@@ -132,10 +132,44 @@ repeated mismatch triggers up to three restarts at 9.0 V / 5.0 A and then a faul
 | 6 (1800 mV) | 1 to 13600 mV | staged start 8.0 V, 9.0 V, 11.5 V, then 13.6 V | up to 12000 mA |
 | 7 (2100 mV) | 1 to 24000 mV | 24000 mV | up to 12000 mA |
 
-The stored values are written by `FUN_0802a9b8`, reached from property 0x100b of the station's
-property-set handler (`FUN_0802da00`): channel 1 or 2, voltage in units of 10 mV, current fixed at
-12000 mA. That handler belongs to the app-facing side, not to SDC. I have not traced which transport
-carries it or what the app exposes.
+### How the stored voltage is set
+
+The stored values are written by `FUN_0802a9b8`, reached from the station's property-set command.
+
+- Command: DUML `0x5a/0x63` (handler `FUN_08024b3e`). It is refused unless the station holds an
+  auth token (the check is a non-empty token string; log text "(auth):not token").
+- Payload: 16-byte header (the u16 at offset 0 is echoed in the reply), then items
+  `{u16 property id, u16 length, data}`.
+- Property `0x100b` is named "xt60s": 54 bytes, two 27-byte elements, each wrapped as its own
+  `{u16 id, u16 length, data}` item. Only the first element is applied.
+
+| Element offset | Size | Meaning |
+|---|---|---|
+| 0 | 1 | cable kind as reported by the station: 0x0b or 0x0c |
+| 1 | 1 | port number, 1 or 2 |
+| 2 | 1 | channel: 1 = the 1800 mV output type, 2 = the 2100 mV output type |
+| 3 | 12 | voltage range `{u32 max, u32 min, u32 value}`, units of 10 mV |
+| 15 | 12 | second range `{u32 5000, u32 0, u32 value}`; stored and reported, not used by the output code I read |
+
+The setter uses offset 2, the value at offset 11 and the value at offset 23. Current is always stored as 12000 mA.
+
+The range the station reports to the app (`FUN_08024904`):
+
+| Channel | Reported range | What the output code accepts |
+|---|---|---|
+| 1 | 11.00 to 14.40 V | 1 mV to 13.60 V; anything higher falls back to 13.60 V |
+| 2 | 22.00 to 28.80 V | 1 mV to 24.00 V; anything higher falls back to 24.00 V |
+
+The setter itself has no range check. The start-up ramp begins at 9.0 V, so I expect a practical
+floor of 9.0 V; that is not confirmed.
+
+The Android app (DJI Home 1.7.5, `libapp.so`) contains matching names: `xt60s`, `sdc_voltage`,
+`sdc_voltage_setting`, `xt60_dc_power_setting` and the text key
+`charge_discharge_setting_sdc_voltage_title`. So this is the app's "SDC voltage" setting.
+
+Not established: whether the station accepts `0x5a/0x63` when it arrives on an SDC port, or only
+from the app link. Other properties in the same table: `charge_limit` (0x1005), `car_charges`
+(0x100a), `display` (0x100c), `power_sw` (0x100d), `rules` (0x100e).
 
 Both types start with a probe at 9.0 V and require 8.5 to 9.5 V and under 10 A before ramping in 1 V steps.
 
