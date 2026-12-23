@@ -1,5 +1,7 @@
 # Getting and reading DJI Power firmware
 
+For what the firmware says about the protocol, and what is still open, start with [PROTOCOL.md](PROTOCOL.md).
+
 Scripts to download the DJI Power station and accessory firmware from DJI's update server, unpack it, and
 find the SDC protocol code in it. No DJI account and no device are needed.
 
@@ -57,6 +59,9 @@ container on newer products), the third one module file.
 
 Product ids with firmware on the server (December 2026): `dy201`, `dy302`, `dy303`, `dy401`, `dy411`.
 No record for `dy211`, `dy301`, `ps3030`.
+
+The original Power 1000 (`dy301`) is served from a different, unsigned path. `power1000_fetch.py <out_dir>`
+downloads and unpacks every version; see `NOTES-power1000.md`.
 
 ## File format
 

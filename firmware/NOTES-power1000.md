@@ -44,24 +44,67 @@ Oldest version (16.01.01.75): the same 8 entries as the Power 500.
 From 16.10.00.69 on: 10 entries at 0x0803c1a0 (s16, mV), matched at +/-50 mV in `FUN_0802f52c`.
 Type number = index + 1. Per-type link setup is `FUN_0802fce8`, per-type handling is `FUN_0802f468`.
 
-| Type | ID voltage | Link | Handling |
-|---|---|---|---|
-| 1 | 0 mV | mode 3 | sets a flag only; not identified |
-| 2 | 300 mV | serial, peer 0xeb | charger input (`FUN_0801c760`) |
-| 3 | 600 mV | SMBus | battery charging, models WA233 / WA234 / WM260 / WA345 |
-| 4 | 1200 mV | serial | second port only: 24.0 V supplied; on the first port it raises a fault bit. Not identified |
-| 5 | 1500 mV | serial | battery charging, models PM320 / WM630 |
-| 6 | 1800 mV | none | supplied output, default up to 13.6 V, 12 A |
-| 7 | 2100 mV | none | supplied output, default 24.0 V, 12 A |
-| 8 | 2400 mV | none | no handler |
-| 9 | 2700 mV | serial | first port: starts a chained-device check (log text "extbat"); otherwise no handler in the charging task |
-| 10 | 3000 mV | serial, peer 0x8b | charger input (`FUN_0801c760`) |
+| Type | ID voltage | Device | Link | Handling |
+|---|---|---|---|---|
+| 1 | 0 mV | requested-voltage device (see below) | serial 9600 baud, `AA` frames | device sets the station's output voltage and current |
+| 2 | 300 mV | solar charger | DUML 115200, peer 0xeb | charger input (`FUN_0801c760`) |
+| 3 | 600 mV | drone battery, SMBus | SMBus | charging: WA233 / WA234 / WM260 / WA345 |
+| 4 | 1200 mV | network module (ESP32, AT commands: Bluetooth, Wi-Fi, MQTT; log tag `wifi_run`) | serial 921600 baud | second port only, 24.0 V supplied; a fault bit on the first port (`FUN_0801ec78`) |
+| 5 | 1500 mV | drone battery, serial | DUML 115200 | charging: PM320 / WM630 |
+| 6 | 1800 mV | plain output | none | default up to 13.6 V, 12 A |
+| 7 | 2100 mV | plain output | none | default 24.0 V, 12 A |
+| 8 | 2400 mV | none | none | no handler |
+| 9 | 2700 mV | expansion battery | DUML 115200 | first port only (fault bit on the second); see chain below |
+| 10 | 3000 mV | car charger | DUML 115200, peer 0x8b | charger input (`FUN_0801c760`) |
 
-The 0 mV and 1200 mV entries arrived with 16.10.00.69, the same version that added the strings
-"SUPER DEV_MPPT" and "DC1000" and DJI's release note for the 1.8 kW chargers.
+Link speeds are set in `FUN_080355f8`: 115200 for mode 2, 9600 for mode 3. The network module's
+921600 is set in `FUN_08015a08`.
+
+### Expansion battery chain (2700 mV)
+
+`FUN_0802070c` starts the chain when the first port reads 2700 mV. Each expansion battery reports
+the ID voltage of the device plugged into its own far port. A value of 2551 to 2849 mV means another
+expansion battery, up to five in total (`FUN_080209f8`). Behind the last one the station accepts
+only two things (`FUN_0802f52c`): 151 to 449 mV becomes type 2 (solar charger) and 2851 to 3149 mV
+becomes type 10 (car charger). The upgrade relay logs the same walk:
+"extbat %d upgrade success, next device vol %d type is %d".
+
+### Requested-voltage protocol (0 mV)
+
+Handler `FUN_0801c148`, receive `FUN_08033800`, reply `FUN_08033910`. The attached device is the
+master. It first appears in 16.10.00.71 (package 01.00.16.00), the release whose notes add the
+"Matrice 4D Series 240W Charging Hub", which is why I take it to be the hub's protocol. The 0 mV
+table entry is one version older.
+
+Frame: `AA | b1 | b2 | cmd | len | payload[len] | crc`. `crc` is CRC-8 with reflected polynomial
+0x8C, start value 0, over `b1` through the payload (same table as the DUML header CRC, different
+start value). The station replies with `b1` = 1, `b2` = 0 and the same `cmd`.
+
+| cmd | Request payload | Station reply |
+|---|---|---|
+| 1 | none | 7 bytes: `01 00 01 00 17 0c 01` |
+| 2 | none | 14 bytes: station serial number |
+| 3 | 1 byte: 0 = output off, otherwise on | 1 byte echo |
+| 4 | none | 23 bytes; starts with u16 output voltage and u16 output current in 0.1 units |
+| 5 | none | 8 bytes: `01 00 00 00 00 00 00 00` |
+| 6 | u16 voltage (0.1 V), u16 current (0.1 A) | 4 bytes echo; the station sets its output to these values |
+
+- Current above 12.0 A is cut to 12.0 A.
+- I found no voltage limit for cmd 6. The value is written straight to the port converter
+  (`FUN_08030470`, big-endian mV into register 0). The converter's hardware ceiling is unknown.
+- About 40 polls without a valid frame switch the output off.
+- No authentication.
 
 The upgrade relay (`FUN_08030ac8`) probes peers 0x4c ("SUPER DEV_MPPT"), 0xeb ("DEV_MPPT"),
 0x6c ("DC1000") and 0x8b ("DEV_CAR_CHGIN"), and refuses to upgrade the first and third on the second port.
+
+Feature history by main-board version:
+
+| Version | Added |
+|---|---|
+| 16.01.01.75 | 8-entry ID table, same as the Power 500 |
+| 16.10.00.69 | 10-entry table, WA234 / WA345, expansion battery chain, network module, property table (`xt60s`, `car_charges`), larger chargers |
+| 16.10.00.71 | requested-voltage protocol |
 
 ## Battery table
 
@@ -179,4 +222,7 @@ Serial batteries named WM630 are authenticated before charging (`FUN_0803a278`, 
 command 0x0d/0x23, sub-command "00" fetches a 32-byte challenge, the station encrypts it and returns
 it with sub-command "10". After ten failed attempts the port stays off. The 16-byte key is in the
 compressed initialised data. It is identical in all four Power 1000 main-board versions and in the
-Power 500. The key is not included here.
+Power 500. The key is not included here; `battery_key.py` reads it from your own image.
+
+The encryption routine (`FUN_08014d64`) is standard AES-128 in ECB mode: run in an emulator on a known
+32-byte input with the image's key, it returns the same bytes as a standard AES library.
